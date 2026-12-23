@@ -1,0 +1,20 @@
+# =====================================================================
+# server/.htaccess -- Routing API + proteksi folder internal
+# =====================================================================
+Options -Indexes
+RewriteEngine On
+
+# Salin header Authorization agar terbaca PHP (Apache sering membuangnya)
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# Tolak akses web langsung ke folder internal (config, controller, storage, upload CV, dll.)
+RewriteRule ^(config|controllers|helpers|middleware|routes|services|storage|uploads)(/|$) - [F,L,NC]
+
+# Tolak akses langsung ke file SQL / Markdown / log di dalam folder server
+RewriteRule \.(sql|md|log)$ - [F,L,NC]
+
+# Jika yang diminta BUKAN file asli dan BUKAN folder asli -> serahkan ke index.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]

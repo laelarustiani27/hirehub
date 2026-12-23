@@ -1,0 +1,4991 @@
+{
+  "info": {
+    "_postman_id": "6a1f0c1e-2367-4004-9c1a-7abc0de12345",
+    "name": "HireHub API — Koleksi Pengujian Lengkap",
+    "description": "Koleksi Postman untuk seluruh endpoint **HireHub API** (Proyek Akhir TWS — Laela Rustiani, NIM 23670004, Kelas R7D).\n\n### Cara pakai\n1. Pastikan Apache & MySQL Laragon/XAMPP aktif dan API berjalan.\n2. Variabel koleksi `baseUrl` sudah berisi `http://localhost/uts-loker-laelarustiani-23670004/server` — ubah bila nama folder/server berbeda.\n3. Jalankan lewat Collection Runner (urut folder 01 → 07) atau Newman dari **root proyek**:\n\n```bash\nnpx newman run postman/collection.json\n```\n\n### Otomatisasi token\n- Request **Login admin** menyimpan `token` ke variabel koleksi secara otomatis (dipakai default oleh seluruh request).\n- Request login lain menyimpan `tokenPerekrut`, `tokenPelamar`, `tokenLain`, dan `tokenPerekrut2` untuk pengujian RBAC/kepemilikan.\n- Request tambah lowongan & kirim lamaran menyimpan `lowonganId` dan `lamaranId` untuk request berikutnya.\n\n### Catatan data uji\n- Koleksi membuat 1 lowongan uji lalu menghapusnya lagi di folder 07, serta membuat 2 lamaran yang keduanya dihapus (file CV ikut terhapus).\n- Request **Registrasi pelamar baru** menambah 1 akun uji (`uji…@hirehub.local`). API tidak menyediakan hapus pengguna, jadi bersihkan akun uji lewat SQL setelah menjalankan koleksi: `DELETE FROM users WHERE username LIKE 'uji%';`\n- Total ada 92 request dengan pengujian otomatis. Jalankan terpisah dari suite pengujian lain karena batas global 120 request/menit per IP.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 — Publik & Autentikasi",
+      "description": "Health check, data publik landing page (statistik & lowongan), registrasi, login semua role (otomatis menyimpan token), profil, dan token tidak valid.",
+      "item": [
+        {
+          "name": "Health check (GET /)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"api lowongan kerja hirehub aktif\"); });",
+                  "pm.test(\"aplikasi HireHub\", function () { pm.expect(json.aplikasi).to.eql(\"HireHub\"); });",
+                  "pm.test(\"respons cepat (< 5 detik)\", function () { pm.expect(pm.response.responseTime).to.be.below(5000); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": []
+            },
+            "description": "Memastikan server API aktif. Endpoint publik, tanpa token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Statistik platform publik (GET /publik/statistik)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"angka statistik dari database berupa bilangan bulat >= baseline\", function () {",
+                  "  pm.expect(json.data.total_lowongan).to.be.at.least(8);",
+                  "  pm.expect(json.data.total_perusahaan).to.be.at.least(6);",
+                  "  pm.expect(json.data.total_perekrut).to.be.at.least(2);",
+                  "  pm.expect(json.data.total_pelamar).to.be.at.least(2);",
+                  "  pm.expect(json.data.total_lamaran).to.be.at.least(0);",
+                  "});",
+                  "pm.test(\"tanpa token tetap dapat diakses\", function () { pm.expect(pm.request.auth.type).to.eql(\"noauth\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/publik/statistik",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "publik",
+                "statistik"
+              ]
+            },
+            "description": "Statistik nyata dari database untuk landing page HireHub. Endpoint publik, tanpa token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Lowongan publik + paginasi (GET /publik/lowongan)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses + array data\", function () { pm.expect(json.status).to.eql(\"sukses\"); pm.expect(json.data).to.be.an(\"array\"); });",
+                  "pm.test(\"paginasi & total nyata\", function () { pm.expect(json.meta.per_page).to.eql(5); pm.expect(json.meta.total).to.be.at.least(8); pm.expect(json.data.length).to.be.at.most(5); });",
+                  "pm.test(\"item memuat posisi & perusahaan\", function () { pm.expect(json.data[0]).to.have.property(\"posisi\"); pm.expect(json.data[0]).to.have.property(\"perusahaan\"); pm.expect(json.data[0]).to.have.property(\"tipe\"); });",
+                  "pm.test(\"kolom kepemilikan tidak dikirim ke publik\", function () {",
+                  "  json.data.forEach(function (it) {",
+                  "    pm.expect(it).to.not.have.property(\"user_id\");",
+                  "    pm.expect(it).to.not.have.property(\"pemilik_username\");",
+                  "    pm.expect(it).to.not.have.property(\"pemilik_nama\");",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/publik/lowongan?per_page=5&sort=created_at&order=desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "publik",
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "per_page",
+                  "value": "5"
+                },
+                {
+                  "key": "sort",
+                  "value": "created_at"
+                },
+                {
+                  "key": "order",
+                  "value": "desc"
+                }
+              ]
+            },
+            "description": "Daftar lowongan untuk landing page & halaman cari publik. Mendukung q, lokasi, tipe, provinsi_id, sort, order, page, per_page. Tanpa token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Detail lowongan publik (GET /publik/lowongan/1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses + data lowongan id 1\", function () { pm.expect(json.status).to.eql(\"sukses\"); pm.expect(json.data.id).to.eql(1); pm.expect(json.data.posisi).to.be.a(\"string\"); });",
+                  "pm.test(\"tanpa kolom kepemilikan\", function () { pm.expect(json.data).to.not.have.property(\"user_id\"); pm.expect(json.data).to.not.have.property(\"sudah_melamar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/publik/lowongan/1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "publik",
+                "lowongan",
+                "1"
+              ]
+            },
+            "description": "Detail satu lowongan untuk halaman detail publik HireHub. Tanpa token.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Registrasi pelamar baru (POST /auth/register)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const acak = Date.now().toString().slice(-8);",
+                  "pm.collectionVariables.set(\"regUser\", \"uji\" + acak);",
+                  "pm.collectionVariables.set(\"regEmail\", \"uji\" + acak + \"@hirehub.local\");"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"registrasi berhasil\"); });",
+                  "pm.test(\"role baru selalu pelamar\", function () { pm.expect(json.data.role).to.eql(\"pelamar\"); });",
+                  "pm.test(\"username tersimpan sesuai\", function () { pm.expect(json.data.username).to.eql(pm.collectionVariables.get(\"regUser\")); });",
+                  "pm.test(\"data pengguna punya id\", function () { pm.expect(json.data.id).to.be.a(\"number\"); pm.collectionVariables.set(\"regId\", json.data.id); });",
+                  "pm.test(\"password tidak dikembalikan\", function () { pm.expect(JSON.stringify(json)).to.not.include(\"rahasia123\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Membuat akun pelamar baru dengan username & email unik yang dibangkitkan otomatis. Role selalu \"pelamar\". Catatan: akun uji ini tidak dapat dihapus lewat API; bersihkan dengan SQL setelah menjalankan koleksi (lihat README).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Pelamar Uji Postman\",\n  \"username\": \"{{regUser}}\",\n  \"email\": \"{{regEmail}}\",\n  \"password\": \"rahasia123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Registrasi username duplikat -> 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"username sudah digunakan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Username \"admin\" sudah ada sehingga harus ditolak 409.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Duplikat Uji\",\n  \"username\": \"admin\",\n  \"email\": \"duplikat{{$timestamp}}@hirehub.local\",\n  \"password\": \"rahasia123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Registrasi password lemah -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"password minimal 8 karakter\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "description": "Password kurang dari 8 karakter harus ditolak 422.",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Password Lemah\",\n  \"username\": \"lemah{{$timestamp}}\",\n  \"email\": \"lemah{{$timestamp}}@hirehub.local\",\n  \"password\": \"123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login admin — simpan token (POST /auth/login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"login berhasil\"); });",
+                  "pm.test(\"token JWT 3 bagian\", function () { pm.expect(json.token).to.be.a(\"string\"); pm.expect(json.token.split(\".\")).to.have.lengthOf(3); });",
+                  "pm.test(\"tipe Bearer & masa berlaku wajar\", function () { pm.expect(json.tipe).to.eql(\"Bearer\"); pm.expect(json.berlaku_detik).to.be.within(60, 3600); });",
+                  "pm.test(\"user admin\", function () { pm.expect(json.user.role).to.eql(\"admin\"); pm.expect(json.user.username).to.eql(\"admin\"); });",
+                  "pm.test(\"set variabel token otomatis\", function () { pm.collectionVariables.set(\"token\", json.token); pm.collectionVariables.set(\"adminId\", json.user.id); pm.expect(pm.collectionVariables.get(\"token\")).to.eql(json.token); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Login akun demo admin. Skrip pengujian menyimpan JWT ke variabel koleksi `token` untuk dipakai request lain (otomatisasi penyimpanan token).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login perekrut — simpan tokenPerekrut",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"login berhasil\"); });",
+                  "pm.test(\"role perekrut & simpan tokenPerekrut\", function () { pm.expect(json.user.role).to.eql(\"perekrut\"); pm.collectionVariables.set(\"tokenPerekrut\", json.token); pm.collectionVariables.set(\"perekrutId\", json.user.id); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"perekrut\",\n  \"password\": \"perekrut123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login pelamar — simpan tokenPelamar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"login berhasil\"); });",
+                  "pm.test(\"role pelamar & simpan tokenPelamar\", function () { pm.expect(json.user.role).to.eql(\"pelamar\"); pm.collectionVariables.set(\"tokenPelamar\", json.token); pm.collectionVariables.set(\"pelamarId\", json.user.id); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"pelamar\",\n  \"password\": \"pelamar123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login pelamar lain (laela) — simpan tokenLain",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"login berhasil\"); });",
+                  "pm.test(\"role pelamar & simpan tokenLain\", function () { pm.expect(json.user.role).to.eql(\"pelamar\"); pm.collectionVariables.set(\"tokenLain\", json.token); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Token pelamar lain dipakai untuk menguji bahwa pelamar tidak dapat melihat/mengunduh lamaran milik orang lain (403).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"laela\",\n  \"password\": \"laela123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login perekrut lain (perekrut2) — simpan tokenPerekrut2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"login berhasil\"); });",
+                  "pm.test(\"role perekrut & simpan tokenPerekrut2\", function () { pm.expect(json.user.role).to.eql(\"perekrut\"); pm.collectionVariables.set(\"tokenPerekrut2\", json.token); pm.collectionVariables.set(\"perekrut2Id\", json.user.id); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Token perekrut lain dipakai untuk menguji kepemilikan data (403).",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"perekrut2\",\n  \"password\": \"perekrut123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login password salah -> 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"username atau password salah\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"password-salah-sekali\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Profil pengguna login (GET /auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"data profil pengguna\"); });",
+                  "pm.test(\"profil sesuai token admin\", function () { pm.expect(json.data.username).to.eql(\"admin\"); pm.expect(json.data.role).to.eql(\"admin\"); });",
+                  "pm.test(\"token_habis_pada tersedia\", function () { pm.expect(json.data).to.have.property(\"token_habis_pada\"); });",
+                  "pm.test(\"Tidak membocorkan kolom password/hash\", function () {",
+                  "    const teks = JSON.stringify(json);",
+                  "    pm.expect(teks).to.not.include(\"password\");",
+                  "    pm.expect(teks).to.not.include(\"$2y$\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Profil tanpa token -> 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"token tidak ada\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Profil dengan token tidak valid -> 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"token tidak ada, tidak valid, atau sudah kedaluwarsa\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token.palsu.tidakvalid}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 — Pengguna (Admin)",
+      "description": "Daftar & filter pengguna, ubah role, dan penolakan akses untuk non-admin.",
+      "item": [
+        {
+          "name": "Daftar pengguna + ringkasan role (GET /users)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar pengguna\"); });",
+                  "pm.test(\"data berupa array & minimal 5 pengguna\", function () { pm.expect(json.data).to.be.an(\"array\"); pm.expect(json.data.length).to.be.at.least(5); pm.expect(json.meta.total).to.be.at.least(5); });",
+                  "pm.test(\"meta paginasi lengkap\", function () { [\"page\",\"per_page\",\"total\",\"total_halaman\"].forEach(function (k) { pm.expect(json.meta).to.have.property(k); }); });",
+                  "pm.test(\"ringkasan role berisi angka\", function () { [\"admin\",\"perekrut\",\"pelamar\"].forEach(function (r) { pm.expect(json.ringkasan[r]).to.be.a(\"number\"); }); pm.expect(json.ringkasan.admin).to.be.at.least(1); });",
+                  "pm.test(\"Tidak membocorkan kolom password/hash\", function () {",
+                  "    const teks = JSON.stringify(json);",
+                  "    pm.expect(teks).to.not.include(\"password\");",
+                  "    pm.expect(teks).to.not.include(\"$2y$\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "description": "Hanya admin. Kolom password tidak pernah dikembalikan. Baseline memiliki 5 pengguna.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter pengguna role=perekrut & q=perekrut",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar pengguna\"); });",
+                  "pm.test(\"semua hasil ber-role perekrut\", function () { pm.expect(json.data.length).to.be.at.least(2); json.data.forEach(function (u) { pm.expect(u.role).to.eql(\"perekrut\"); }); });",
+                  "pm.test(\"q=perekrut cocok pada nama/username/email\", function () { json.data.forEach(function (u) { pm.expect((u.username + \" \" + u.nama + \" \" + (u.email || \"\")).toLowerCase()).to.include(\"perekrut\"); }); });",
+                  "pm.test(\"ringkasan tetap dihitung dari seluruh pengguna\", function () { pm.expect(json.ringkasan.pelamar).to.be.at.least(2); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users?role=perekrut&q=perekrut",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "role",
+                  "value": "perekrut"
+                },
+                {
+                  "key": "q",
+                  "value": "perekrut"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar pengguna oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ubah role pelamar -> perekrut (PATCH /users/{{pelamarId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"role pengguna berhasil diperbarui\"); });",
+                  "pm.test(\"role berubah menjadi perekrut\", function () { pm.expect(json.data.role).to.eql(\"perekrut\"); pm.expect(String(json.data.id)).to.eql(String(pm.collectionVariables.get(\"pelamarId\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{pelamarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{pelamarId}}"
+              ]
+            },
+            "description": "Admin mengubah role akun pelamar menjadi perekrut. Request berikutnya mengembalikan role ke pelamar.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"perekrut\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Kembalikan role pelamar -> pelamar (PATCH /users/{{pelamarId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"role pengguna berhasil diperbarui\"); });",
+                  "pm.test(\"role kembali menjadi pelamar\", function () { pm.expect(json.data.role).to.eql(\"pelamar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{pelamarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{pelamarId}}"
+              ]
+            },
+            "description": "Mengembalikan data ke kondisi semula (pelamar).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"pelamar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah role tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"role tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{pelamarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{pelamarId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"superadmin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah role akun sendiri -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"role akun sendiri tidak dapat diubah\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{adminId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{adminId}}"
+              ]
+            },
+            "description": "Admin tidak boleh menurunkan role akunnya sendiri agar tidak terkunci.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"pelamar\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah role oleh perekrut -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{pelamarId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{pelamarId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 — Lowongan Kerja",
+      "description": "Daftar, cari, filter, detail, tambah, ubah, dan penolakan kepemilikan/role.",
+      "item": [
+        {
+          "name": "Daftar lowongan + paginasi (GET /lowongan?per_page=5)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lowongan kerja\"); });",
+                  "pm.test(\"5 data pada halaman pertama\", function () { pm.expect(json.data).to.be.an(\"array\"); pm.expect(json.data.length).to.eql(5); });",
+                  "pm.test(\"meta paginasi & total minimal 8\", function () { pm.expect(json.meta.per_page).to.eql(5); pm.expect(json.meta.page).to.eql(1); pm.expect(json.meta.total).to.be.at.least(8); pm.expect(json.meta.total_halaman).to.be.at.least(2); pm.expect(json.meta.order).to.eql(\"desc\"); });",
+                  "pm.test(\"setiap lowongan punya field inti\", function () { json.data.forEach(function (l) { pm.expect(l).to.have.all.keys(\"id\",\"kode_lowongan\",\"posisi\",\"perusahaan\",\"lokasi\",\"tipe\",\"user_id\",\"deskripsi\",\"persyaratan\",\"alamat\",\"provinsi_id\",\"provinsi_nama\",\"kota_id\",\"kota_nama\",\"latitude\",\"longitude\",\"created_at\",\"updated_at\",\"pemilik_username\",\"pemilik_nama\",\"jumlah_lamaran\"); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan?per_page=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "per_page",
+                  "value": "5"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cari & urutkan lowongan (q=Laravel, sort=posisi, order=asc)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lowongan kerja\"); });",
+                  "pm.test(\"meta sort/order sesuai\", function () { pm.expect(json.meta.sort).to.eql(\"posisi\"); pm.expect(json.meta.order).to.eql(\"asc\"); });",
+                  "pm.test(\"ada hasil & semua cocok kata kunci\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { const gabung = [l.posisi, l.perusahaan, l.lokasi, l.provinsi_nama || \"\", l.kota_nama || \"\"].join(\" \").toLowerCase(); pm.expect(gabung).to.include(\"laravel\"); }); });",
+                  "pm.test(\"terurut menaik berdasarkan posisi\", function () { const p = json.data.map(function (l) { return l.posisi.toLowerCase(); }); const s = p.slice().sort(); pm.expect(p).to.eql(s); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan?q=Laravel&sort=posisi&order=asc&per_page=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Laravel"
+                },
+                {
+                  "key": "sort",
+                  "value": "posisi"
+                },
+                {
+                  "key": "order",
+                  "value": "asc"
+                },
+                {
+                  "key": "per_page",
+                  "value": "20"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter milik_saya=1 (perekrut)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lowongan kerja\"); });",
+                  "pm.test(\"ada lowongan milik perekrut & semuanya milik sendiri\", function () { pm.expect(json.data.length).to.be.at.least(1); const id = Number(pm.collectionVariables.get(\"perekrutId\")); json.data.forEach(function (l) { pm.expect(l.user_id).to.eql(id); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan?milik_saya=1&per_page=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "milik_saya",
+                  "value": "1"
+                },
+                {
+                  "key": "per_page",
+                  "value": "50"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter milik_saya oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk perekrut\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan?milik_saya=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "milik_saya",
+                  "value": "1"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Parameter sort tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"parameter sort tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan?sort=password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ],
+              "query": [
+                {
+                  "key": "sort",
+                  "value": "password"
+                }
+              ]
+            },
+            "description": "Whitelist kolom pengurutan mencegah SQL injection.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail lowongan (GET /lowongan/9)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"detail lowongan kerja\"); });",
+                  "pm.test(\"data lowongan 9 (Laravel Developer)\", function () { pm.expect(json.data.id).to.eql(9); pm.expect(json.data.posisi).to.eql(\"Laravel Developer\"); });",
+                  "pm.test(\"koordinat bertipe angka & sudah_melamar boolean\", function () { pm.expect(json.data.latitude).to.be.a(\"number\"); pm.expect(json.data.longitude).to.be.a(\"number\"); pm.expect(json.data.sudah_melamar).to.be.a(\"boolean\"); });",
+                  "pm.test(\"jumlah_lamaran berupa angka\", function () { pm.expect(json.data.jumlah_lamaran).to.be.a(\"number\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/9",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "9"
+              ]
+            },
+            "description": "Lowongan warisan UTS milik admin (user_id null) yang memiliki koordinat.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail lowongan tidak ditemukan -> 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lowongan kerja tidak ditemukan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/999999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "999999"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail lowongan ID bukan angka -> 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"id harus berupa angka\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "abc"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Tambah lowongan baru (POST /lowongan) — perekrut",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"lowonganKode\", \"PST-\" + Date.now().toString().slice(-8));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"data lowongan ditambahkan\"); });",
+                  "pm.test(\"id lowongan tersimpan ke variabel\", function () { pm.expect(json.id).to.be.a(\"number\"); pm.expect(json.data.id).to.eql(json.id); pm.collectionVariables.set(\"lowonganId\", json.id); });",
+                  "pm.test(\"pemilik lowongan adalah perekrut yang login\", function () { pm.expect(json.data.user_id).to.eql(Number(pm.collectionVariables.get(\"perekrutId\"))); });",
+                  "pm.test(\"kode, wilayah, dan koordinat tersimpan\", function () { pm.expect(json.data.kode_lowongan).to.eql(pm.collectionVariables.get(\"lowonganKode\")); pm.expect(json.data.provinsi_nama).to.eql(\"JAWA TENGAH\"); pm.expect(json.data.kota_nama).to.eql(\"KOTA SEMARANG\"); pm.expect(json.data.latitude).to.be.closeTo(-6.98932, 0.000001); pm.expect(json.data.longitude).to.be.closeTo(110.423582, 0.000001); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ]
+            },
+            "description": "Membuat lowongan dengan wilayah & koordinat lengkap. Kode unik dibangkitkan otomatis; ID lowongan disimpan ke variabel `lowonganId` untuk request berikutnya.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"{{lowonganKode}}\",\n  \"posisi\": \"Test Engineer Postman\",\n  \"perusahaan\": \"PT Uji Postman\",\n  \"lokasi\": \"KOTA SEMARANG\",\n  \"tipe\": \"Full-time\",\n  \"deskripsi\": \"Lowongan uji otomatis koleksi Postman HireHub.\",\n  \"persyaratan\": \"Menguasai pengujian API dan basis data\",\n  \"alamat\": \"Jl. Simpang Lima No. 1\",\n  \"provinsi_id\": \"33\",\n  \"provinsi_nama\": \"JAWA TENGAH\",\n  \"kota_id\": \"3374\",\n  \"kota_nama\": \"KOTA SEMARANG\",\n  \"latitude\": -6.98932,\n  \"longitude\": 110.423582\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah lowongan oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin, perekrut\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"PLR-{{$timestamp}}\",\n  \"posisi\": \"Tidak Boleh\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Jakarta\",\n  \"tipe\": \"Full-time\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah lowongan kode duplikat -> 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"kode lowongan sudah terdaftar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"{{lowonganKode}}\",\n  \"posisi\": \"Duplikat\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Jakarta\",\n  \"tipe\": \"Full-time\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah lowongan latitude di luar rentang -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"latitude harus di antara -90 dan 90\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"VLD-{{$timestamp}}\",\n  \"posisi\": \"Validasi Koordinat\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Jakarta\",\n  \"tipe\": \"Full-time\",\n  \"latitude\": 123,\n  \"longitude\": 110\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah lowongan longitude tanpa latitude -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"latitude dan longitude harus diisi bersamaan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"VLD2-{{$timestamp}}\",\n  \"posisi\": \"Validasi Pasangan\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Jakarta\",\n  \"tipe\": \"Full-time\",\n  \"longitude\": 110\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah lowongan (PUT /lowongan/{{lowonganId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"data lowongan diubah\"); });",
+                  "pm.test(\"posisi diperbarui, field lain tetap\", function () { pm.expect(json.data.posisi).to.eql(\"Test Engineer Postman (Edit)\"); pm.expect(json.data.deskripsi).to.eql(\"Deskripsi diperbarui oleh koleksi Postman.\"); pm.expect(json.data.kota_nama).to.eql(\"KOTA SEMARANG\"); pm.expect(json.data.latitude).to.be.closeTo(-6.98932, 0.000001); pm.expect(json.data.user_id).to.eql(Number(pm.collectionVariables.get(\"perekrutId\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"{{lowonganKode}}\",\n  \"posisi\": \"Test Engineer Postman (Edit)\",\n  \"perusahaan\": \"PT Uji Postman\",\n  \"lokasi\": \"KOTA SEMARANG\",\n  \"tipe\": \"Full-time\",\n  \"deskripsi\": \"Deskripsi diperbarui oleh koleksi Postman.\",\n  \"persyaratan\": \"Menguasai pengujian API dan basis data\",\n  \"alamat\": \"Jl. Simpang Lima No. 1\",\n  \"provinsi_id\": \"33\",\n  \"provinsi_nama\": \"JAWA TENGAH\",\n  \"kota_id\": \"3374\",\n  \"kota_nama\": \"KOTA SEMARANG\",\n  \"latitude\": -6.98932,\n  \"longitude\": 110.423582\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah lowongan milik perekrut lain -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"bukan milik anda\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "10"
+              ]
+            },
+            "description": "Lowongan id 10 (Mobile Developer Flutter) milik perekrut2, sehingga perekrut tidak berhak mengubahnya.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"LOKER-008\",\n  \"posisi\": \"Coba Ubah\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Bandung\",\n  \"tipe\": \"Full-time\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah lowongan oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin, perekrut\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_lowongan\": \"{{lowonganKode}}\",\n  \"posisi\": \"Coba Ubah\",\n  \"perusahaan\": \"PT Uji\",\n  \"lokasi\": \"Semarang\",\n  \"tipe\": \"Full-time\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Detail lowongan hasil tambah (GET /lowongan/{{lowonganId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"detail lowongan kerja\"); });",
+                  "pm.test(\"data terbaru & belum dilamar\", function () { pm.expect(json.data.posisi).to.eql(\"Test Engineer Postman (Edit)\"); pm.expect(json.data.sudah_melamar).to.eql(false); pm.expect(json.data.jumlah_lamaran).to.eql(0); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 — Lamaran, CV & Status",
+      "description": "Kirim lamaran multipart + validasi CV, daftar/detail, unduh CV, ubah status, tarik, dan hapus.",
+      "item": [
+        {
+          "name": "Kirim lamaran + CV PDF (POST /lamaran) — pelamar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran berhasil dikirim\"); });",
+                  "pm.test(\"id lamaran tersimpan ke variabel\", function () { pm.expect(json.id).to.be.a(\"number\"); pm.collectionVariables.set(\"lamaranId\", json.id); });",
+                  "pm.test(\"status awal Menunggu & milik pelamar yang login\", function () { pm.expect(json.data.status).to.eql(\"Menunggu\"); pm.expect(json.data.user_id).to.eql(Number(pm.collectionVariables.get(\"pelamarId\"))); pm.expect(String(json.data.lowongan_id)).to.eql(String(pm.collectionVariables.get(\"lowonganId\"))); });",
+                  "pm.test(\"file CV disimpan dengan nama acak .pdf\", function () { pm.expect(json.data.cv).to.match(/^uploads\\/cv\\/cv_\\d{8}_\\d{6}_[a-f0-9]{12}\\.pdf$/); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "description": "Multipart form-data: lowongan_id + file CV. File contoh: postman/files/cv_contoh.pdf (jalankan newman dari root proyek). ID lamaran disimpan ke variabel `lamaranId`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "{{lowonganId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_contoh.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Kirim lamaran ganda -> 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 409\", function () { pm.response.to.have.status(409); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"anda sudah pernah melamar lowongan ini\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "{{lowonganId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_contoh.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Kirim lamaran tanpa file CV -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"file cv wajib diunggah\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "description": "Memakai lowongan id 8 (belum dilamar) agar validasi file yang diuji.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "8",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Kirim lamaran format .txt -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"format cv harus pdf, doc, atau docx\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "8",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_salah.txt"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Kirim lamaran isi PDF palsu -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"isi file cv tidak sesuai dengan ekstensi .pdf\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "description": "Berkas berekstensi .pdf tetapi isinya teks biasa; server memeriksa MIME asli dengan finfo.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "8",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_palsu.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Kirim lamaran oleh perekrut -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role pelamar\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "8",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_contoh.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar lamaran pelamar (GET /lamaran)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lamaran\"); });",
+                  "pm.test(\"hanya berisi lamaran milik pelamar yang login\", function () { const id = Number(pm.collectionVariables.get(\"pelamarId\")); pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { pm.expect(l.user_id).to.eql(id); }); });",
+                  "pm.test(\"memuat lamaran yang baru dibuat\", function () { const id = Number(pm.collectionVariables.get(\"lamaranId\")); pm.expect(json.data.some(function (l) { return l.id === id; })).to.eql(true); });",
+                  "pm.test(\"data diperkaya info lowongan & pelamar\", function () { [\"kode_lowongan\",\"posisi\",\"perusahaan\",\"nama_pelamar\",\"email_pelamar\",\"cv\",\"status\"].forEach(function (k) { pm.expect(json.data[0]).to.have.property(k); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar lamaran perekrut (GET /lamaran)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lamaran\"); });",
+                  "pm.test(\"hanya lamaran untuk lowongan milik perekrut\", function () { const id = Number(pm.collectionVariables.get(\"perekrutId\")); json.data.forEach(function (l) { pm.expect(l.pemilik_lowongan_id).to.eql(id); }); });",
+                  "pm.test(\"memuat lamaran pelamar pada lowongan uji\", function () { const id = Number(pm.collectionVariables.get(\"lamaranId\")); const l = json.data.find(function (x) { return x.id === id; }); pm.expect(l).to.not.be.undefined; pm.expect(l.nama_pelamar).to.be.a(\"string\"); pm.expect(l.email_pelamar).to.include(\"@\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar lamaran filter status=Menunggu & lowongan_id",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar lamaran\"); });",
+                  "pm.test(\"tepat 1 lamaran Menunggu untuk lowongan uji\", function () { pm.expect(json.data.length).to.eql(1); pm.expect(json.data[0].id).to.eql(Number(pm.collectionVariables.get(\"lamaranId\"))); pm.expect(json.data[0].status).to.eql(\"Menunggu\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran?status=menunggu&lowongan_id=%7B%7BlowonganId%7D%7D",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "menunggu"
+                },
+                {
+                  "key": "lowongan_id",
+                  "value": "{{lowonganId}}"
+                }
+              ]
+            },
+            "description": "Filter status tidak peka huruf besar/kecil (menunggu -> Menunggu).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar lamaran filter status tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"filter status tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran?status=Sembarang",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "Sembarang"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail lamaran (GET /lamaran/{{lamaranId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"detail lamaran\"); });",
+                  "pm.test(\"detail sesuai lamaran uji\", function () { pm.expect(json.data.id).to.eql(Number(pm.collectionVariables.get(\"lamaranId\"))); pm.expect(json.data.posisi).to.eql(\"Test Engineer Postman (Edit)\"); pm.expect(json.data.status).to.eql(\"Menunggu\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail lamaran oleh pelamar lain -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"tidak berhak mengakses lamaran ini\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenLain}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unduh CV lamaran (GET /lamaran/{{lamaranId}}/cv) — perekrut",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type application/pdf\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/pdf\"); });",
+                  "pm.test(\"Content-Disposition memuat nama file CV\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"CV_Lamaran_\"); });",
+                  "pm.test(\"isi berkas diawali %PDF-\", function () { const isi = pm.response.text(); pm.expect(isi.slice(0, 5)).to.eql(\"%PDF-\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}/cv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}",
+                "cv"
+              ]
+            },
+            "description": "Perekrut pemilik lowongan mengunduh CV pelamar. Respons berupa berkas PDF biner.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unduh CV oleh pelamar lain -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"tidak berhak mengunduh cv\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}/cv",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}",
+                "cv"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenLain}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ubah status lamaran -> Diproses (PATCH /lamaran/{{lamaranId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"status lamaran diperbarui\"); });",
+                  "pm.test(\"status berubah menjadi Diproses\", function () { pm.expect(json.data.status).to.eql(\"Diproses\"); pm.expect(json.data.id).to.eql(Number(pm.collectionVariables.get(\"lamaranId\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Diproses\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah status lamaran tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"status tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Sembarang\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah status lamaran oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya perekrut atau admin\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Diterima\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah status lamaran oleh perekrut lain -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"bukan untuk lowongan milik anda\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut2}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Diterima\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah status lamaran oleh admin -> Diterima",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"status lamaran diperbarui\"); });",
+                  "pm.test(\"status menjadi Diterima\", function () { pm.expect(json.data.status).to.eql(\"Diterima\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"Diterima\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Pelamar tarik lamaran yang sudah diproses -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"sudah diproses tidak dapat ditarik\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Perekrut hapus lamaran -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"perekrut tidak dapat menghapus lamaran\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin hapus lamaran (DELETE /lamaran/{{lamaranId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran dihapus\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lamaran terhapus -> 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran tidak ditemukan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lamaran kedua ke lowongan 9 untuk uji tarik",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran berhasil dikirim\"); });",
+                  "pm.test(\"id lamaran kedua tersimpan\", function () { pm.expect(json.id).to.be.a(\"number\"); pm.collectionVariables.set(\"lamaranId2\", json.id); pm.expect(json.data.status).to.eql(\"Menunggu\"); pm.expect(json.data.lowongan_id).to.eql(9); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran"
+              ]
+            },
+            "description": "Pelamar melamar lowongan 9 (Laravel Developer) lalu menariknya sendiri selama status masih Menunggu.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lowongan_id",
+                  "value": "9",
+                  "type": "text"
+                },
+                {
+                  "key": "cv",
+                  "type": "file",
+                  "src": "postman/files/cv_contoh.pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pelamar tarik lamarannya sendiri (DELETE /lamaran/{{lamaranId2}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran dihapus\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId2}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId2}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lamaran kedua terhapus -> 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lamaran tidak ditemukan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lamaran/{{lamaranId2}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lamaran",
+                "{{lamaranId2}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 — Log API & Log Eksternal (Admin)",
+      "description": "Log request API dengan filter & paginasi, log pemanggilan API eksternal, dan RBAC.",
+      "item": [
+        {
+          "name": "Log API + paginasi (GET /logs?per_page=5)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar log api\"); });",
+                  "pm.test(\"5 baris log terbaru\", function () { pm.expect(json.data.length).to.eql(5); pm.expect(json.meta.per_page).to.eql(5); pm.expect(json.meta.total).to.be.at.least(5); });",
+                  "pm.test(\"field log lengkap & terurut terbaru dulu\", function () { [\"id\",\"waktu\",\"method\",\"path\",\"status\",\"ip\",\"username\",\"pesan\",\"durasi_ms\"].forEach(function (k) { pm.expect(json.data[0]).to.have.property(k); }); pm.expect(json.data[0].id).to.be.above(json.data[1].id); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?per_page=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "per_page",
+                  "value": "5"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log method=POST & status=201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar log api\"); });",
+                  "pm.test(\"ada log POST 201 & semua sesuai filter\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { pm.expect(l.method).to.eql(\"POST\"); pm.expect(l.status).to.eql(201); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?method=POST&status=201&per_page=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "method",
+                  "value": "POST"
+                },
+                {
+                  "key": "status",
+                  "value": "201"
+                },
+                {
+                  "key": "per_page",
+                  "value": "10"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log username=admin & tanggal dari",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar log api\"); });",
+                  "pm.test(\"log hari ini atas nama admin tersedia\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { pm.expect(l.username.toLowerCase()).to.include(\"admin\"); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?username=admin&dari=%7B%7BhariIni%7D%7D&per_page=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "username",
+                  "value": "admin"
+                },
+                {
+                  "key": "dari",
+                  "value": "{{hariIni}}"
+                },
+                {
+                  "key": "per_page",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Tanggal hari ini (zona Asia/Jakarta) dihitung otomatis oleh pre-request script koleksi.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log method tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"filter method tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?method=TRACE",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "method",
+                  "value": "TRACE"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log format tanggal salah -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"format tanggal dari harus yyyy-mm-dd\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?dari=18-12-2026",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "dari",
+                  "value": "18-12-2026"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Log API oleh perekrut -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Log eksternal + ringkasan (GET /logs/eksternal)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar log pemanggilan api eksternal\"); });",
+                  "pm.test(\"ringkasan berisi angka\", function () { [\"total\",\"berhasil\",\"gagal\",\"emsifa\",\"nominatim\",\"rata_durasi_ms\"].forEach(function (k) { pm.expect(json.ringkasan[k]).to.be.a(\"number\"); }); pm.expect(json.ringkasan.total).to.be.at.least(1); pm.expect(json.ringkasan.berhasil + json.ringkasan.gagal).to.eql(json.ringkasan.total); });",
+                  "pm.test(\"data log eksternal & boolean sukses\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { pm.expect([\"emsifa\",\"nominatim\"]).to.include(l.layanan); pm.expect(l.sukses).to.be.a(\"boolean\"); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs/eksternal",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs",
+                "eksternal"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log eksternal layanan=emsifa & sukses=1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar log pemanggilan api eksternal\"); });",
+                  "pm.test(\"semua baris emsifa & sukses\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (l) { pm.expect(l.layanan).to.eql(\"emsifa\"); pm.expect(l.sukses).to.eql(true); }); });",
+                  "pm.test(\"ringkasan tetap keseluruhan (tidak terfilter)\", function () { pm.expect(json.ringkasan.total).to.be.at.least(json.data.length); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs/eksternal?layanan=emsifa&sukses=1&per_page=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs",
+                "eksternal"
+              ],
+              "query": [
+                {
+                  "key": "layanan",
+                  "value": "emsifa"
+                },
+                {
+                  "key": "sukses",
+                  "value": "1"
+                },
+                {
+                  "key": "per_page",
+                  "value": "5"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log eksternal layanan tidak valid -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"filter layanan tidak valid\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs/eksternal?layanan=google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs",
+                "eksternal"
+              ],
+              "query": [
+                {
+                  "key": "layanan",
+                  "value": "google"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Log eksternal oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs/eksternal",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs",
+                "eksternal"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Alias lama UTS (GET /log)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"20 catatan log terakhir\"); });",
+                  "pm.test(\"maksimal 20 baris log\", function () { pm.expect(json.data).to.be.an(\"array\"); pm.expect(json.data.length).to.be.at.least(1); pm.expect(json.data.length).to.be.at.most(20); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/log",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "log"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 — Wilayah & Geocode (Proxy Publik)",
+      "description": "Provinsi, kabupaten/kota, kecamatan, kelurahan, pencarian lokasi, reverse geocode, dan validasi input.",
+      "item": [
+        {
+          "name": "Daftar provinsi (GET /wilayah/provinsi)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar provinsi\"); });",
+                  "pm.test(\"sumber data valid\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); });",
+                  "pm.test(\"minimal 34 provinsi dengan id & nama\", function () { pm.expect(json.data).to.be.an(\"array\"); pm.expect(json.data.length).to.be.at.least(34); json.data.forEach(function (w) { pm.expect(w.id).to.be.a(\"string\"); pm.expect(w.nama).to.be.a(\"string\"); }); });",
+                  "pm.test(\"ada provinsi JAWA TENGAH (33)\", function () { pm.expect(json.data.some(function (w) { return w.id === \"33\"; })).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/provinsi",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "provinsi"
+              ]
+            },
+            "description": "Proxy Emsifa. Field `sumber` menunjukkan asal data: jaringan / cache / cache_lama / fallback.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Kabupaten/kota provinsi 33 (GET /wilayah/kabupaten/33)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar kabupaten/kota\"); });",
+                  "pm.test(\"sumber data valid\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); });",
+                  "pm.test(\"data kabupaten/kota memuat induk 33\", function () { pm.expect(json.data.length).to.be.at.least(1); json.data.forEach(function (w) { pm.expect(w.id).to.be.a(\"string\"); pm.expect(w.nama).to.be.a(\"string\"); if (w.induk !== undefined) pm.expect(w.induk).to.eql(\"33\"); }); });",
+                  "pm.test(\"memuat KOTA SEMARANG\", function () { pm.expect(json.data.some(function (w) { return w.id === \"3374\"; })).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/kabupaten/33",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "kabupaten",
+                "33"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Kecamatan di KOTA SEMARANG (GET /wilayah/kecamatan/3374)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar kecamatan\"); });",
+                  "pm.test(\"sumber data valid & data array\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); pm.expect(json.data).to.be.an(\"array\"); });",
+                  "pm.test(\"data kecamatan tersedia saat sumber bukan fallback\", function () { if (json.sumber !== \"fallback\") { pm.expect(json.data.length).to.be.above(0); } });",
+                  "if (json.data && json.data.length) { pm.collectionVariables.set(\"kecamatanId\", String(json.data[0].id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/kecamatan/3374",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "kecamatan",
+                "3374"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Kelurahan pada kecamatan terpilih (GET /wilayah/kelurahan/{{kecamatanId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"daftar kelurahan/desa\"); });",
+                  "pm.test(\"sumber data valid & data array\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); pm.expect(json.data).to.be.an(\"array\"); });",
+                  "pm.test(\"data kelurahan tersedia saat sumber bukan fallback\", function () { if (json.sumber !== \"fallback\") { pm.expect(json.data.length).to.be.above(0); json.data.forEach(function (w) { pm.expect(w.id).to.be.a(\"string\"); pm.expect(w.nama).to.be.a(\"string\"); }); } });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/kelurahan/{{kecamatanId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "kelurahan",
+                "{{kecamatanId}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "ID wilayah bukan angka -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"id wilayah harus berupa angka\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/kabupaten/abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "kabupaten",
+                "abc"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Cari lokasi (GET /wilayah/cari?q=Simpang Lima Semarang&limit=2)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hasil pencarian lokasi\"); });",
+                  "pm.test(\"sumber data valid\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); });",
+                  "pm.test(\"hasil koordinat valid saat layanan tersedia\", function () { pm.expect(json.data).to.be.an(\"array\"); if (json.sumber !== \"fallback\") { pm.expect(json.data.length).to.be.above(0); pm.expect(json.data.length).to.be.at.most(2); json.data.forEach(function (g) { pm.expect(g.lat).to.be.a(\"number\"); pm.expect(g.lon).to.be.a(\"number\"); pm.expect(g.nama).to.be.a(\"string\"); }); pm.collectionVariables.set(\"geoLat\", json.data[0].lat); pm.collectionVariables.set(\"geoLon\", json.data[0].lon); } });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/cari?q=Simpang%20Lima%20Semarang&limit=2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "cari"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Simpang Lima Semarang"
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                }
+              ]
+            },
+            "description": "Proxy Nominatim. Koordinat hasil pertama disimpan ke variabel geoLat/geoLon untuk request reverse geocode.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Cari lokasi q terlalu pendek -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"2-120 karakter\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/cari?q=a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "cari"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "a"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Cari lokasi limit di luar rentang -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"limit harus angka 1-10\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/cari?q=Monas&limit=99",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "cari"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "Monas"
+                },
+                {
+                  "key": "limit",
+                  "value": "99"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Reverse geocode (GET /wilayah/reverse?lat={{geoLat}}&lon={{geoLon}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"alamat dari koordinat\"); });",
+                  "pm.test(\"sumber data valid\", function () { pm.expect([\"jaringan\",\"cache\",\"cache_lama\",\"fallback\"]).to.include(json.sumber); });",
+                  "pm.test(\"alamat terisi saat layanan tersedia\", function () { if (json.sumber !== \"fallback\") { pm.expect(json.data).to.be.an(\"object\"); pm.expect(json.data.nama).to.be.a(\"string\"); pm.expect(json.data.nama.length).to.be.above(0); pm.expect(json.data.lat).to.be.a(\"number\"); pm.expect(json.data.lon).to.be.a(\"number\"); } });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/reverse?lat=%7B%7BgeoLat%7D%7D&lon=%7B%7BgeoLon%7D%7D",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "reverse"
+              ],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "{{geoLat}}"
+                },
+                {
+                  "key": "lon",
+                  "value": "{{geoLon}}"
+                }
+              ]
+            },
+            "description": "Mengubah koordinat hasil pencarian menjadi alamat.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Reverse tanpa lat/lon -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"parameter lat dan lon wajib diisi\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/reverse",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "reverse"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Reverse lat di luar rentang -> 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () { pm.response.to.have.status(422); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lat harus -90..90\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/wilayah/reverse?lat=999&lon=110",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "wilayah",
+                "reverse"
+              ],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "999"
+                },
+                {
+                  "key": "lon",
+                  "value": "110"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 — Pembersihan Data Uji",
+      "description": "Menghapus lowongan uji lewat API (lamaran & CV sudah terhapus sebelumnya).",
+      "item": [
+        {
+          "name": "Hapus lowongan uji oleh pelamar -> 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 403\", function () { pm.response.to.have.status(403); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"hanya untuk role admin, perekrut\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hapus lowongan uji oleh perekrut (DELETE /lowongan/{{lowonganId}})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status sukses\", function () { pm.expect(json.status).to.eql(\"sukses\"); });",
+                  "pm.test(\"pesan sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"data lowongan dihapus\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPerekrut}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Lowongan uji terhapus -> 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () { pm.response.to.have.status(404); });",
+                  "pm.test(\"Content-Type JSON\", function () { pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\"); });",
+                  "const json = pm.response.json();",
+                  "pm.test(\"status error\", function () { pm.expect(json.status).to.eql(\"error\"); });",
+                  "pm.test(\"pesan error sesuai\", function () { pm.expect(json.pesan.toLowerCase()).to.include(\"lowongan kerja tidak ditemukan\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/lowongan/{{lowonganId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "lowongan",
+                "{{lowonganId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenPelamar}}",
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Tanggal hari ini menurut zona Asia/Jakarta (UTC+7) untuk filter log",
+          "const jkt = new Date(Date.now() + 7 * 60 * 60 * 1000);",
+          "pm.collectionVariables.set(\"hariIni\", jkt.toISOString().slice(0, 10));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost/uts-loker-laelarustiani-23670004/server",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tokenPerekrut",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tokenPelamar",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tokenLain",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tokenPerekrut2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "perekrutId",
+      "value": "3",
+      "type": "string"
+    },
+    {
+      "key": "perekrut2Id",
+      "value": "4",
+      "type": "string"
+    },
+    {
+      "key": "pelamarId",
+      "value": "5",
+      "type": "string"
+    },
+    {
+      "key": "regUser",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "regEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "regId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "lowonganKode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "lowonganId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "lamaranId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "lamaranId2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hariIni",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "kecamatanId",
+      "value": "337401",
+      "type": "string"
+    },
+    {
+      "key": "geoLat",
+      "value": "-6.98932",
+      "type": "string"
+    },
+    {
+      "key": "geoLon",
+      "value": "110.423582",
+      "type": "string"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  }
+}

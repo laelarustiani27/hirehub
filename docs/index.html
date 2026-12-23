@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dokumentasi API - HireHub</title>
+  <link rel="stylesheet" href="swagger/swagger-ui.css">
+  <link rel="icon" type="image/png" href="../client/assets/hirehub-icon.png">
+  <style>
+    :root { --jc-primary: #2447e8; --jc-teal: #0e9a94; --jc-ink: #0f172a; --jc-muted: #64748b; }
+    html { box-sizing: border-box; overflow-y: scroll; }
+    *, *::before, *::after { box-sizing: inherit; }
+    body { margin: 0; background: #f8fafc; }
+    .jc-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      padding: 12px 24px; color: #fff;
+      background: linear-gradient(120deg, #081538 0%, #12286b 58%, #0a5c66 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    }
+    .jc-brand { display: flex; align-items: center; gap: 12px; }
+    .jc-brand img {
+      display: block; height: 34px; width: auto;
+      padding: 5px 10px; border-radius: 10px; background: #fff;
+    }
+    .jc-brand strong { display: block; font-size: 1rem; letter-spacing: 0.2px; }
+    .jc-brand small { display: block; color: #cbd5e1; font-size: 0.78rem; }
+    .jc-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .jc-links a {
+      display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 8px;
+      font-size: 0.82rem; font-weight: 600; text-decoration: none;
+      color: #e2e8f0; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .jc-links a:hover { background: rgba(255, 255, 255, 0.16); }
+    .jc-links a.jc-utama { background: var(--jc-primary); border-color: var(--jc-primary); color: #fff; }
+    .swagger-ui .topbar { display: none; }
+    .swagger-ui .info { margin: 28px 0 18px; }
+    .swagger-ui .info .title { color: var(--jc-ink); }
+    .swagger-ui .scheme-container { background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08); }
+    .jc-catatan {
+      max-width: 1460px; margin: 14px auto 0; padding: 0 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--jc-muted); font-size: 0.82rem; line-height: 1.55;
+    }
+    .jc-catatan code { background: #e2e8f0; color: #0f172a; padding: 2px 6px; border-radius: 5px; }
+  </style>
+</head>
+<body>
+  <header class="jc-topbar">
+    <div class="jc-brand">
+      <img src="../client/assets/hirehub-logo.png" alt="HireHub">
+      <div>
+        <strong>HireHub &mdash; Dokumentasi API</strong>
+        <small>Proyek Akhir TWS &middot; Laela Rustiani &middot; NIM 23670004 &middot; Kelas R7D</small>
+      </div>
+    </div>
+    <nav class="jc-links" aria-label="Tautan dokumentasi">
+      <a class="jc-utama" href="../client/index.html">Buka Aplikasi</a>
+      <a href="openapi.yaml" target="_blank" rel="noopener">openapi.yaml</a>
+    </nav>
+  </header>
+
+  <div class="jc-catatan">
+    Cara mencoba endpoint: panggil <code>POST /auth/login</code> dengan akun demo
+    (<code>admin/admin123</code>, <code>perekrut/perekrut123</code>, atau <code>pelamar/pelamar123</code>),
+    salin nilai <code>token</code>, klik tombol <strong>Authorize</strong>, lalu tempel token tersebut.
+    Endpoint publik (health check, registrasi, login, <code>/wilayah/*</code>, serta
+    <code>/publik/statistik</code>, <code>/publik/lowongan</code>, dan <code>/publik/lowongan/{id}</code>
+    untuk landing page HireHub) dapat dipanggil tanpa token.
+  </div>
+
+  <div id="swagger-ui"></div>
+
+  <script src="swagger/swagger-ui-bundle.js"></script>
+  <script src="swagger/swagger-ui-standalone-preset.js"></script>
+  <script>
+    window.addEventListener('load', function () {
+      window.ui = SwaggerUIBundle({
+        url: 'openapi.yaml',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        persistAuthorization: true,
+        displayRequestDuration: true,
+        filter: true,
+        tryItOutEnabled: false,
+        docExpansion: 'list',
+        defaultModelsExpandDepth: 1,
+        defaultModelExpandDepth: 2,
+        validatorUrl: null,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        plugins: [SwaggerUIBundle.plugins.DownloadUrl],
+        layout: 'StandaloneLayout'
+      });
+    });
+  </script>
+</body>
+</html>

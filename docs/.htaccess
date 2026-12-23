@@ -1,0 +1,14 @@
+# =====================================================================
+# docs/.htaccess -- Dokumentasi API HireHub (Swagger UI)
+# =====================================================================
+DirectoryIndex index.html
+
+# Pastikan berkas YAML dikirim dengan tipe MIME yang benar
+<IfModule mod_mime.c>
+  AddType application/yaml .yaml .yml
+</IfModule>
+
+# Hanya berkas dokumentasi yang boleh diakses; tolak dotfile
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>

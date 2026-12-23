@@ -1,0 +1,18 @@
+# =====================================================================
+# .htaccess (root proyek) -- Melindungi file & folder sensitif
+# Berlaku saat proyek diakses lewat Apache di bawah DocumentRoot.
+# =====================================================================
+Options -Indexes
+
+# Tolak semua file tersembunyi (dotfile): .env, .env.example, .gitignore, dll.
+<FilesMatch "^\.">
+  Require all denied
+</FilesMatch>
+
+RewriteEngine On
+
+# Tolak akses web langsung ke folder backup, database, dan tests
+RewriteRule ^(backup|database|tests)(/|$) - [F,L,NC]
+
+# Tolak akses langsung ke file SQL / Markdown (termasuk cadangan database)
+RewriteRule \.(sql|md)$ - [F,L,NC]

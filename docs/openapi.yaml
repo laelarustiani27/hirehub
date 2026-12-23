@@ -1,0 +1,2301 @@
+openapi: 3.0.3
+
+info:
+  title: HireHub API
+  version: 1.0.0
+  description: |
+    REST API **HireHub** — portal lowongan kerja dan rekrutmen berbasis
+    PHP Native + MySQL (PDO) tanpa framework. Proyek Akhir Teknologi Web Service
+    oleh **Laela Rustiani (NIM 23670004, Kelas R7D)**.
+
+    ## Autentikasi
+    Sebagian besar endpoint wajib menyertakan JWT pada header:
+
+    ```http
+    Authorization: Bearer <token>
+    ```
+
+    Token diperoleh dari `POST /auth/login` (atau alias lama `POST /login`).
+    Token berisi klaim `sub`, `username`, `role`, `iat`, dan `exp`
+    (masa berlaku maksimal 1 jam, sesuai `JWT_EXPIRE` di `.env`).
+    Endpoint publik: health check, registrasi, login, seluruh `/wilayah/*`, serta
+    endpoint landing page `/publik/statistik`, `/publik/lowongan`, dan `/publik/lowongan/{id}`.
+
+    ## Peran (role)
+    | Role | Kemampuan utama |
+    | --- | --- |
+    | `admin` | Kelola pengguna & role, kelola semua lowongan, kelola semua lamaran, lihat log API & log eksternal |
+    | `perekrut` | Kelola lowongan miliknya, lihat & ubah status lamaran pada lowongan miliknya, unduh CV |
+    | `pelamar` | Lihat lowongan, melamar + unggah CV, lihat status lamaran sendiri, tarik lamaran saat masih `Menunggu`, unduh CV sendiri |
+
+    ## Akun demo
+    | Role | Username | Password |
+    | --- | --- | --- |
+    | admin | `admin` | `admin123` |
+    | perekrut | `perekrut` | `perekrut123` |
+    | pelamar | `pelamar` | `pelamar123` |
+
+    ## Format respons
+    Semua respons JSON memakai amplop `status` (`sukses` / `error`) dan `pesan`.
+    Respons error berbentuk:
+
+    ```json
+    { "status": "error", "pesan": "Penjelasan kesalahan" }
+    ```
+
+    Kode status yang umum: `400` ID/JSON tidak valid, `401` token tidak ada/tidak valid/kedaluwarsa,
+    `403` akses ditolak (role/kepemilikan), `404` data tidak ditemukan, `409` konflik data
+    (username/kode lowongan/lamaran ganda), `422` validasi input, `429` melebihi rate limit
+    (`RATE_LIMIT_GENERAL` = 120 request/menit per IP; login gagal maksimal 5 kali/menit per username+IP).
+
+    ## API eksternal (proxy)
+    Frontend **tidak** memanggil Emsifa maupun Nominatim secara langsung. Seluruh akses
+    melewati endpoint `/wilayah/*` yang menyimpan cache di server. Endpoint `/wilayah/*`
+    selalu mengembalikan HTTP `200` untuk input valid, dengan field `sumber`
+    (`jaringan`, `cache`, `cache_lama`, `fallback`) dan opsional `peringatan`.
+  contact:
+    name: Laela Rustiani — NIM 23670004 — Kelas R7D
+  license:
+    name: Proyek Akademik Teknologi Web Service
+
+servers:
+  - url: ../server
+    description: Server API relatif terhadap lokasi dokumentasi (/docs)
+  - url: http://localhost/uts-loker-laelarustiani-23670004/server
+    description: Server lokal Laragon (sesuaikan nama folder bila berbeda)
+
+tags:
+  - name: Publik
+    description: Health check, integrasi API eksternal (proxy wilayah & geocode), dan data publik landing page (statistik & lowongan)
+  - name: Autentikasi
+    description: Registrasi, login JWT, dan profil pengguna yang sedang login
+  - name: Pengguna
+    description: Manajemen pengguna dan role (khusus admin)
+  - name: Lowongan
+    description: CRUD lowongan kerja, pencarian, filter, dan paginasi
+  - name: Lamaran
+    description: Lamaran kerja, unggah/unduh CV, dan perubahan status
+  - name: Log
+    description: Audit log request API dan pemanggilan API eksternal (khusus admin)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /:
+    get:
+      tags: [Publik]
+      summary: Health check
+      description: Memastikan server API aktif. Tidak memerlukan token.
+      security: []
+      responses:
+        '200':
+          description: Server aktif
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: API Lowongan Kerja HireHub aktif
+                  aplikasi:
+                    type: string
+                    example: HireHub
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /publik/statistik:
+    get:
+      tags: [Publik]
+      summary: Statistik platform untuk landing page
+      description: |
+        Angka nyata dari database untuk landing page publik HireHub: jumlah lowongan,
+        jumlah perusahaan (distinct), jumlah akun perekrut, jumlah akun pelamar, dan
+        jumlah lamaran. Tidak memerlukan token.
+      security: []
+      responses:
+        '200':
+          description: Statistik platform
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Statistik platform HireHub
+                  data:
+                    type: object
+                    properties:
+                      total_lowongan:
+                        type: integer
+                        example: 8
+                      total_perusahaan:
+                        type: integer
+                        example: 6
+                      total_perekrut:
+                        type: integer
+                        example: 2
+                      total_pelamar:
+                        type: integer
+                        example: 3
+                      total_lamaran:
+                        type: integer
+                        example: 0
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /publik/lowongan:
+    get:
+      tags: [Publik]
+      summary: Daftar lowongan publik (landing & pencarian)
+      description: |
+        Daftar lowongan kerja yang dapat diakses tanpa login untuk landing page dan
+        halaman pencarian publik HireHub. Mendukung pencarian `q`, filter `lokasi`,
+        `tipe`, `provinsi_id`, pengurutan `sort` dan `order`, serta paginasi
+        `page` & `per_page` (1-50). Kolom kepemilikan (`user_id`, `pemilik_username`,
+        `pemilik_nama`) tidak pernah dikembalikan.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+          description: Kata kunci posisi/perusahaan/lokasi/wilayah
+        - name: lokasi
+          in: query
+          schema: { type: string, maxLength: 50 }
+          description: Filter lokasi (sebagian teks)
+        - name: tipe
+          in: query
+          schema: { type: string, enum: [Full-time, Part-time, Kontrak, Internship, Remote, Hybrid] }
+          description: Tipe pekerjaan (persis)
+        - name: provinsi_id
+          in: query
+          schema: { type: string, maxLength: 10 }
+          description: ID provinsi (data wilayah)
+        - name: sort
+          in: query
+          schema: { type: string, enum: [id, kode_lowongan, posisi, perusahaan, lokasi, tipe, created_at], default: created_at }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar lowongan publik
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar lowongan kerja publik
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LowonganPublik'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /publik/lowongan/{id}:
+    get:
+      tags: [Publik]
+      summary: Detail lowongan publik
+      description: Detail satu lowongan berdasarkan ID, tanpa login dan tanpa kolom kepemilikan.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Detail lowongan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Detail lowongan kerja
+                  data:
+                    $ref: '#/components/schemas/LowonganPublik'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/register:
+    post:
+      tags: [Autentikasi]
+      summary: Registrasi akun pelamar baru
+      description: |
+        Membuat akun baru. Role **selalu** ditentukan server sebagai `pelamar`.
+        Username harus unik (4-30 karakter huruf/angka) dan email harus valid serta belum terdaftar.
+        Password minimal 8 karakter dan disimpan sebagai hash Bcrypt.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              nama: Budi Santoso
+              username: budisantoso
+              email: budi@example.com
+              password: rahasia123
+      responses:
+        '201':
+          description: Registrasi berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Registrasi berhasil. Silakan login.
+                  data:
+                    $ref: '#/components/schemas/UserPublic'
+              example:
+                status: sukses
+                pesan: Registrasi berhasil. Silakan login.
+                data:
+                  id: 6
+                  nama: Budi Santoso
+                  username: budisantoso
+                  email: budi@example.com
+                  role: pelamar
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Username atau email sudah terdaftar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                username:
+                  value:
+                    status: error
+                    pesan: Username sudah digunakan
+                email:
+                  value:
+                    status: error
+                    pesan: Email sudah terdaftar
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/login:
+    post:
+      tags: [Autentikasi]
+      summary: Login dan dapatkan token JWT
+      description: |
+        Memverifikasi username dan password lalu mengembalikan token JWT.
+        Maksimal `RATE_LIMIT_LOGIN` (default 5) percobaan **gagal** per username + IP dalam 60 detik;
+        jika terlampaui respons `429` dengan header `Retry-After: 60`.
+        Pesan kegagalan kredensial selalu sama: `Username atau password salah`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: admin
+              password: admin123
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Login berhasil
+                  token:
+                    type: string
+                    description: JWT (header.payload.signature) untuk header Authorization
+                  tipe:
+                    type: string
+                    example: Bearer
+                  berlaku_detik:
+                    type: integer
+                    example: 3600
+                  user:
+                    $ref: '#/components/schemas/UserPublic'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Username atau password salah
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: Username atau password salah
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /login:
+    post:
+      tags: [Autentikasi]
+      deprecated: true
+      summary: Alias lama UTS untuk login
+      description: Alias kompatibilitas dari proyek UTS; perilakunya sama dengan `POST /auth/login`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login berhasil (format sama dengan `/auth/login`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  pesan:
+                    type: string
+                  token:
+                    type: string
+                  tipe:
+                    type: string
+                  berlaku_detik:
+                    type: integer
+                  user:
+                    $ref: '#/components/schemas/UserPublic'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/me:
+    get:
+      tags: [Autentikasi]
+      summary: Profil pengguna yang sedang login
+      description: Mengembalikan data akun berdasarkan token JWT. Wajib login (semua role).
+      responses:
+        '200':
+          description: Profil pengguna
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Data profil pengguna
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/UserPublic'
+                      - type: object
+                        properties:
+                          token_habis_pada:
+                            type: string
+                            nullable: true
+                            example: '2026-12-18 03:00:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /me:
+    get:
+      tags: [Autentikasi]
+      deprecated: true
+      summary: Alias lama UTS untuk profil pengguna
+      description: Alias kompatibilitas; sama dengan `GET /auth/me`.
+      responses:
+        '200':
+          description: Profil pengguna (format sama dengan `/auth/me`)
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /users:
+    get:
+      tags: [Pengguna]
+      summary: Daftar pengguna (admin)
+      description: |
+        Mengambil daftar pengguna beserta ringkasan jumlah per role.
+        Kolom password tidak pernah dikembalikan. Hanya untuk role `admin`.
+      parameters:
+        - name: role
+          in: query
+          required: false
+          description: Filter berdasarkan role
+          schema:
+            type: string
+            enum: [admin, perekrut, pelamar]
+        - name: q
+          in: query
+          required: false
+          description: Cari sebagian teks pada nama, username, atau email
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar pengguna
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar pengguna
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserPublic'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+                  ringkasan:
+                    type: object
+                    description: Jumlah seluruh pengguna per role (tanpa memperhatikan filter)
+                    properties:
+                      admin:
+                        type: integer
+                      perekrut:
+                        type: integer
+                      pelamar:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /users/{id}:
+    patch:
+      tags: [Pengguna]
+      summary: Ubah role pengguna (admin)
+      description: |
+        Mengubah role pengguna lain. Admin tidak dapat mengubah role akunnya sendiri (422)
+        agar tidak terkunci dari sistem. Hanya untuk role `admin`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID pengguna
+          schema:
+            type: integer
+            minimum: 1
+          example: 5
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [admin, perekrut, pelamar]
+            example:
+              role: perekrut
+      responses:
+        '200':
+          description: Role berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Role pengguna berhasil diperbarui
+                  data:
+                    $ref: '#/components/schemas/UserPublic'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /lowongan:
+    get:
+      tags: [Lowongan]
+      summary: Daftar lowongan kerja dengan pencarian, filter, urutan, dan paginasi
+      description: |
+        Semua role yang sudah login boleh melihat daftar lowongan.
+        Parameter `milik_saya=1` (atau `true`) hanya untuk `perekrut`/`admin`; pelamar akan mendapat 403.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Cari pada posisi, perusahaan, lokasi, provinsi_nama, atau kota_nama
+          schema:
+            type: string
+        - name: lokasi
+          in: query
+          required: false
+          description: Filter sebagian teks pada kolom lokasi
+          schema:
+            type: string
+        - name: tipe
+          in: query
+          required: false
+          description: Filter persis tipe pekerjaan (mis. Full-time, Internship, Remote, Hybrid, Kontrak)
+          schema:
+            type: string
+        - name: provinsi_id
+          in: query
+          required: false
+          description: Filter ID provinsi (kode wilayah Emsifa, mis. 33)
+          schema:
+            type: string
+        - name: milik_saya
+          in: query
+          required: false
+          description: Bila `1`/`true`, hanya lowongan milik pengguna yang login (perekrut/admin)
+          schema:
+            type: string
+            enum: ['1', 'true']
+        - name: sort
+          in: query
+          required: false
+          description: Kolom pengurutan (whitelist)
+          schema:
+            type: string
+            enum: [id, kode_lowongan, posisi, perusahaan, lokasi, tipe, created_at]
+            default: created_at
+        - name: order
+          in: query
+          required: false
+          description: Arah pengurutan
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar lowongan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar lowongan kerja
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Lowongan'
+                  meta:
+                    allOf:
+                      - $ref: '#/components/schemas/PaginationMeta'
+                      - type: object
+                        properties:
+                          sort:
+                            type: string
+                            example: created_at
+                          order:
+                            type: string
+                            example: desc
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Filter milik_saya dipakai oleh pelamar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: 'Akses ditolak: filter milik_saya hanya untuk perekrut'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [Lowongan]
+      summary: Tambah lowongan baru (admin / perekrut)
+      description: |
+        Pemilik lowongan (`user_id`) selalu diambil dari token. `kode_lowongan` harus unik.
+        Field `deskripsi`, `persyaratan`, `alamat`, wilayah, dan koordinat bersifat opsional.
+        `latitude` dan `longitude` harus diisi bersamaan dan berada pada rentang yang valid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LowonganInput'
+            example:
+              kode_lowongan: LOKER-101
+              posisi: Quality Engineer
+              perusahaan: PT Nusantara Digital
+              lokasi: KOTA SEMARANG
+              tipe: Full-time
+              deskripsi: Menguji kualitas aplikasi web dan API.
+              persyaratan: Pendidikan minimal S1
+              alamat: Jl. Simpang Lima No. 1
+              provinsi_id: '33'
+              provinsi_nama: JAWA TENGAH
+              kota_id: '3374'
+              kota_nama: KOTA SEMARANG
+              latitude: -6.98932
+              longitude: 110.423582
+      responses:
+        '201':
+          description: Lowongan berhasil ditambahkan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Data lowongan ditambahkan
+                  id:
+                    type: integer
+                    example: 11
+                  data:
+                    $ref: '#/components/schemas/Lowongan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Kode lowongan sudah terdaftar
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: Kode lowongan sudah terdaftar
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /lowongan/{id}:
+    get:
+      tags: [Lowongan]
+      summary: Detail satu lowongan
+      description: Mengembalikan detail lowongan beserta info pemilik, jumlah lamaran, dan `sudah_melamar` untuk pengguna saat ini.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Detail lowongan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Detail lowongan kerja
+                  data:
+                    $ref: '#/components/schemas/Lowongan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    put:
+      tags: [Lowongan]
+      summary: Ubah lowongan (admin, atau perekrut pemilik)
+      description: |
+        Mengganti data lowongan. Semua field wajib diisi kembali (kecuali field opsional).
+        Admin boleh mengubah semua lowongan; perekrut hanya lowongan miliknya (termasuk bukan
+        lowongan warisan UTS yang `user_id`-nya `NULL`).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LowonganInput'
+      responses:
+        '200':
+          description: Lowongan berhasil diubah
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Data lowongan diubah
+                  data:
+                    $ref: '#/components/schemas/Lowongan'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Bukan pemilik lowongan atau role tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                bukanPemilik:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: lowongan ini bukan milik Anda'
+                roleSalah:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: fitur ini hanya untuk role admin, perekrut'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Kode lowongan bentrok dengan data lain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: Kode lowongan sudah digunakan pada data lain
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      tags: [Lowongan]
+      summary: Hapus lowongan (admin, atau perekrut pemilik)
+      description: |
+        Menghapus lowongan. Lamaran pada lowongan ini ikut terhapus (ON DELETE CASCADE)
+        beserta file CV-nya di server.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Lowongan berhasil dihapus
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Data lowongan dihapus
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /lamaran:
+    get:
+      tags: [Lamaran]
+      summary: Daftar lamaran sesuai role
+      description: |
+        - `pelamar`: hanya lamaran miliknya.
+        - `perekrut`: hanya lamaran untuk lowongan miliknya.
+        - `admin`: seluruh lamaran.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter status (tidak peka huruf besar/kecil)
+          schema:
+            type: string
+            enum: [Menunggu, Diproses, Diterima, Ditolak]
+        - name: lowongan_id
+          in: query
+          required: false
+          description: Filter berdasarkan ID lowongan
+          schema:
+            type: integer
+            minimum: 1
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar lamaran
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar lamaran
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Lamaran'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [Lamaran]
+      summary: Kirim lamaran + unggah CV (khusus pelamar)
+      description: |
+        Mengirim lamaran untuk lowongan tertentu. `user_id` selalu diambil dari token.
+        Lamaran ganda pada lowongan yang sama ditolak `409`.
+        File CV wajib PDF/DOC/DOCX, maksimal `UPLOAD_MAX_SIZE` (default 2 MB), dan isi file
+        diperiksa dengan `finfo` agar sesuai dengan ekstensinya. File disimpan dengan nama acak
+        di `server/uploads/cv/` (tidak dapat diakses langsung dari web).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [lowongan_id, cv]
+              properties:
+                lowongan_id:
+                  type: integer
+                  description: ID lowongan yang dilamar
+                  example: 9
+                cv:
+                  type: string
+                  format: binary
+                  description: File CV (pdf, doc, atau docx; maksimal 2 MB)
+            encoding:
+              cv:
+                contentType: application/pdf, application/msword, application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      responses:
+        '201':
+          description: Lamaran berhasil dikirim
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Lamaran berhasil dikirim
+                  id:
+                    type: integer
+                    example: 11
+                  data:
+                    $ref: '#/components/schemas/Lamaran'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Lowongan tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: Lowongan kerja tidak ditemukan
+        '409':
+          description: Lamaran ganda
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                status: error
+                pesan: Anda sudah pernah melamar lowongan ini
+        '422':
+          description: Validasi field atau file CV gagal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                tanpaFile:
+                  value:
+                    status: error
+                    pesan: 'File CV wajib diunggah (field: cv)'
+                formatSalah:
+                  value:
+                    status: error
+                    pesan: Format CV harus PDF, DOC, atau DOCX
+                isiPalsu:
+                  value:
+                    status: error
+                    pesan: Isi file CV tidak sesuai dengan ekstensi .pdf
+                terlaluBesar:
+                  value:
+                    status: error
+                    pesan: Ukuran file CV terlalu besar (maksimal 2 MB)
+                lowonganIdSalah:
+                  value:
+                    status: error
+                    pesan: Field lowongan_id harus berupa angka
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /lamaran/{id}:
+    get:
+      tags: [Lamaran]
+      summary: Detail satu lamaran
+      description: |
+        Boleh diakses admin, pelamar pemilik lamaran, atau perekrut pemilik lowongan yang dilamar.
+        Pengguna lain mendapat `403`.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Detail lamaran
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Detail lamaran
+                  data:
+                    $ref: '#/components/schemas/Lamaran'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      tags: [Lamaran]
+      summary: Ubah status lamaran (perekrut pemilik lowongan atau admin)
+      description: Mengubah status lamaran. Pelamar tidak diizinkan (403).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [Menunggu, Diproses, Diterima, Ditolak]
+            example:
+              status: Diproses
+      responses:
+        '200':
+          description: Status lamaran berhasil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Status lamaran diperbarui
+                  data:
+                    $ref: '#/components/schemas/Lamaran'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Bukan pemilik lowongan atau role tidak diizinkan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                bukanPemilik:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: lamaran ini bukan untuk lowongan milik Anda'
+                pelamar:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: hanya perekrut atau admin yang dapat mengubah status lamaran'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      tags: [Lamaran]
+      summary: Hapus / tarik lamaran
+      description: |
+        - `admin`: boleh menghapus semua lamaran.
+        - `pelamar`: hanya lamaran miliknya dan hanya saat status masih `Menunggu` (tarik lamaran).
+        - `perekrut`: tidak diizinkan (`403`).
+        File CV terkait ikut dihapus dari server.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: Lamaran dihapus
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Lamaran dihapus
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Tidak berhak menghapus lamaran
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                perekrut:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: perekrut tidak dapat menghapus lamaran'
+                sudahDiproses:
+                  value:
+                    status: error
+                    pesan: Lamaran yang sudah diproses tidak dapat ditarik
+                bukanMilik:
+                  value:
+                    status: error
+                    pesan: 'Akses ditolak: lamaran ini bukan milik Anda'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /lamaran/{id}/cv:
+    get:
+      tags: [Lamaran]
+      summary: Unduh file CV lamaran
+      description: |
+        Mengirim file CV asli (bukan JSON). Hak akses sama dengan detail lamaran:
+        admin, pelamar pemilik lamaran, atau perekrut pemilik lowongan. Klien seperti
+        frontend atau Postman harus menyertakan header `Authorization: Bearer <token>`.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: File CV
+          headers:
+            Content-Disposition:
+              description: Nama file unduhan, mis. `inline; filename="CV_Lamaran_11.pdf"`
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/msword:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Lamaran atau file CV tidak ditemukan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                lamaran:
+                  value:
+                    status: error
+                    pesan: Lamaran tidak ditemukan
+                file:
+                  value:
+                    status: error
+                    pesan: File CV tidak ditemukan di server
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /logs:
+    get:
+      tags: [Log]
+      summary: Daftar log request API (admin)
+      description: Audit log setiap request API (method, path, status, IP, username, pesan, durasi). Hanya admin.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Filter kode status HTTP (100-599)
+          schema:
+            type: integer
+            minimum: 100
+            maximum: 599
+        - name: username
+          in: query
+          required: false
+          description: Filter sebagian teks username
+          schema:
+            type: string
+        - name: method
+          in: query
+          required: false
+          description: Filter metode HTTP
+          schema:
+            type: string
+            enum: [GET, POST, PUT, PATCH, DELETE]
+        - name: dari
+          in: query
+          required: false
+          description: Tanggal awal (YYYY-MM-DD)
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+            example: '2026-12-18'
+        - name: sampai
+          in: query
+          required: false
+          description: Tanggal akhir (YYYY-MM-DD)
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+            example: '2026-12-18'
+        - $ref: '#/components/parameters/Page'
+        - name: per_page
+          in: query
+          required: false
+          description: Jumlah baris per halaman (default 20, maksimal 100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Daftar log API (terbaru lebih dulu)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar log API
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogApi'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /logs/eksternal:
+    get:
+      tags: [Log]
+      summary: Daftar log pemanggilan API eksternal (admin)
+      description: |
+        Mencatat setiap percobaan pemanggilan Emsifa/Nominatim. Cache HIT tidak dicatat.
+        Ringkasan selalu dihitung dari seluruh data (tanpa filter). Hanya admin.
+      parameters:
+        - name: layanan
+          in: query
+          required: false
+          description: Filter layanan eksternal
+          schema:
+            type: string
+            enum: [emsifa, nominatim]
+        - name: sukses
+          in: query
+          required: false
+          description: '`1` berhasil, `0` gagal'
+          schema:
+            type: string
+            enum: ['1', '0']
+        - $ref: '#/components/parameters/Page'
+        - name: per_page
+          in: query
+          required: false
+          description: Jumlah baris per halaman (default 20, maksimal 100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Daftar log eksternal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: Daftar log pemanggilan API eksternal
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogEksternal'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+                  ringkasan:
+                    type: object
+                    properties:
+                      total:
+                        type: integer
+                      berhasil:
+                        type: integer
+                      gagal:
+                        type: integer
+                      emsifa:
+                        type: integer
+                      nominatim:
+                        type: integer
+                      rata_durasi_ms:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /log:
+    get:
+      tags: [Log]
+      deprecated: true
+      summary: Alias lama UTS — 20 log API terakhir (admin)
+      description: Alias kompatibilitas dari proyek UTS. Untuk filter dan paginasi gunakan `GET /logs`.
+      responses:
+        '200':
+          description: 20 catatan log terakhir
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: sukses
+                  pesan:
+                    type: string
+                    example: 20 catatan log terakhir
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogApi'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/provinsi:
+    get:
+      tags: [Publik]
+      summary: Daftar provinsi Indonesia (proxy Emsifa)
+      description: |
+        Mengambil daftar provinsi dari cache (jika masih segar) atau API Emsifa.
+        Bila API gagal, memakai cache lama atau data cadangan statis 34 provinsi.
+      security: []
+      responses:
+        '200':
+          description: Daftar provinsi beserta sumber data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WilayahResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/kabupaten/{provinsi_id}:
+    get:
+      tags: [Publik]
+      summary: Daftar kabupaten/kota dalam provinsi (proxy Emsifa)
+      description: Bila API gagal dan tidak ada cache, tersedia data cadangan terbatas untuk beberapa provinsi (mis. 31, 32, 33, 34, 35).
+      security: []
+      parameters:
+        - name: provinsi_id
+          in: path
+          required: true
+          description: ID provinsi berupa angka (mis. 33 untuk JAWA TENGAH)
+          schema:
+            type: string
+            pattern: '^\d{1,10}$'
+          example: '33'
+      responses:
+        '200':
+          description: Daftar kabupaten/kota
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WilayahResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/kecamatan/{kabupaten_id}:
+    get:
+      tags: [Publik]
+      summary: Daftar kecamatan dalam kabupaten/kota (proxy Emsifa)
+      security: []
+      parameters:
+        - name: kabupaten_id
+          in: path
+          required: true
+          description: ID kabupaten/kota berupa angka (mis. 3374 untuk KOTA SEMARANG)
+          schema:
+            type: string
+            pattern: '^\d{1,10}$'
+          example: '3374'
+      responses:
+        '200':
+          description: Daftar kecamatan (bisa kosong bila API gagal dan tidak ada cache)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WilayahResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/kelurahan/{kecamatan_id}:
+    get:
+      tags: [Publik]
+      summary: Daftar kelurahan/desa dalam kecamatan (proxy Emsifa)
+      security: []
+      parameters:
+        - name: kecamatan_id
+          in: path
+          required: true
+          description: ID kecamatan berupa angka
+          schema:
+            type: string
+            pattern: '^\d{1,10}$'
+          example: '337401'
+      responses:
+        '200':
+          description: Daftar kelurahan/desa (bisa kosong bila API gagal dan tidak ada cache)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WilayahResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/cari:
+    get:
+      tags: [Publik]
+      summary: Pencarian lokasi / alamat menjadi koordinat (proxy Nominatim)
+      description: |
+        Mencari tempat di Indonesia dan mengembalikan koordinat. Hasil di-cache.
+        Jeda minimal 1,1 detik antar panggilan Nominatim diterapkan di server.
+        Bila layanan gagal dan tidak ada cache, `data` berisi array kosong dengan `sumber: fallback`.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Kata kunci tempat/alamat (2-120 karakter)
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 120
+          example: Simpang Lima Semarang
+        - name: limit
+          in: query
+          required: false
+          description: Jumlah hasil maksimum (1-10, default 5)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 10
+            default: 5
+      responses:
+        '200':
+          description: Hasil pencarian lokasi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeocodeCariResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wilayah/reverse:
+    get:
+      tags: [Publik]
+      summary: Reverse geocoding — koordinat menjadi alamat (proxy Nominatim)
+      description: |
+        Mengubah latitude/longitude menjadi alamat. Bila layanan gagal dan tidak ada cache,
+        `data` bernilai `null` dengan `sumber: fallback`; koordinat tetap dapat diisi manual.
+      security: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          description: Latitude (-90 s.d. 90)
+          schema:
+            type: number
+            minimum: -90
+            maximum: 90
+          example: -6.98932
+        - name: lon
+          in: query
+          required: true
+          description: Longitude (-180 s.d. 180)
+          schema:
+            type: number
+            minimum: -180
+            maximum: 180
+          example: 110.423582
+      responses:
+        '200':
+          description: Alamat hasil reverse geocoding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeocodeReverseResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Token JWT dari `POST /auth/login`, dikirim sebagai `Authorization: Bearer <token>`.'
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Nomor halaman (mulai 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      description: Jumlah data per halaman (default 10, maksimal 100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+    IdPath:
+      name: id
+      in: path
+      required: true
+      description: ID data berupa angka bulat positif
+      schema:
+        type: integer
+        minimum: 1
+      example: 9
+
+  responses:
+    BadRequest:
+      description: Format JSON tidak valid atau ID di URL bukan angka
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            id:
+              value:
+                status: error
+                pesan: ID harus berupa angka
+            json:
+              value:
+                status: error
+                pesan: Format JSON tidak valid
+    Unauthorized:
+      description: Token tidak ada, tidak valid, atau sudah kedaluwarsa
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: error
+            pesan: Token tidak ada, tidak valid, atau sudah kedaluwarsa
+    Forbidden:
+      description: Role atau kepemilikan data tidak mengizinkan aksi ini
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            status: error
+            pesan: 'Akses ditolak: fitur ini hanya untuk role admin'
+    NotFound:
+      description: Data atau alamat endpoint tidak ditemukan
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            data:
+              value:
+                status: error
+                pesan: Lowongan kerja tidak ditemukan
+            alamat:
+              value:
+                status: error
+                pesan: Alamat tidak ditemukan
+    ValidationError:
+      description: Input tidak lolos validasi
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            wajib:
+              value:
+                status: error
+                pesan: Field posisi wajib diisi
+            format:
+              value:
+                status: error
+                pesan: kode_lowongan hanya boleh berisi huruf, angka, tanda hubung (-), dan garis bawah (_)
+    TooManyRequests:
+      description: Melebihi rate limit (global 120 request/menit per IP atau login gagal 5 kali/menit)
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            example: 60
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            umum:
+              value:
+                status: error
+                pesan: Terlalu banyak request. Coba lagi 1 menit lagi
+            login:
+              value:
+                status: error
+                pesan: Terlalu banyak percobaan login. Coba lagi 1 menit lagi
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [status, pesan]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        pesan:
+          type: string
+
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        per_page:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 8
+        total_halaman:
+          type: integer
+          example: 1
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: admin
+        password:
+          type: string
+          format: password
+          example: admin123
+
+    RegisterRequest:
+      type: object
+      required: [nama, username, email, password]
+      properties:
+        nama:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Budi Santoso
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9]{4,30}$'
+          description: 4-30 karakter huruf dan angka
+          example: budisantoso
+        email:
+          type: string
+          format: email
+          maxLength: 100
+          example: budi@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+          example: rahasia123
+
+    UserPublic:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 5
+        username:
+          type: string
+          example: pelamar
+        nama:
+          type: string
+          nullable: true
+          example: Budi Pelamar
+        email:
+          type: string
+          nullable: true
+          example: pelamar@hirehub.local
+        role:
+          type: string
+          enum: [admin, perekrut, pelamar]
+          example: pelamar
+        created_at:
+          type: string
+          example: '2026-12-18 00:00:00'
+
+    LowonganInput:
+      type: object
+      required: [kode_lowongan, posisi, perusahaan, lokasi, tipe]
+      properties:
+        kode_lowongan:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+          minLength: 1
+          maxLength: 20
+          description: Kode unik lowongan (huruf, angka, tanda hubung, garis bawah)
+          example: LOKER-101
+        posisi:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Quality Engineer
+        perusahaan:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: PT Nusantara Digital
+        lokasi:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: KOTA SEMARANG
+        tipe:
+          type: string
+          minLength: 1
+          maxLength: 30
+          description: Tipe pekerjaan, mis. Full-time, Internship, Remote, Hybrid, Kontrak
+          example: Full-time
+        deskripsi:
+          type: string
+          nullable: true
+          maxLength: 5000
+          example: Menguji kualitas aplikasi web dan API.
+        persyaratan:
+          type: string
+          nullable: true
+          maxLength: 5000
+          example: Pendidikan minimal S1
+        alamat:
+          type: string
+          nullable: true
+          maxLength: 255
+          example: Jl. Simpang Lima No. 1
+        provinsi_id:
+          type: string
+          nullable: true
+          maxLength: 10
+          example: '33'
+        provinsi_nama:
+          type: string
+          nullable: true
+          maxLength: 100
+          example: JAWA TENGAH
+        kota_id:
+          type: string
+          nullable: true
+          maxLength: 10
+          example: '3374'
+        kota_nama:
+          type: string
+          nullable: true
+          maxLength: 100
+          example: KOTA SEMARANG
+        latitude:
+          type: number
+          format: double
+          nullable: true
+          minimum: -90
+          maximum: 90
+          description: Harus diisi bersamaan dengan longitude
+          example: -6.98932
+        longitude:
+          type: number
+          format: double
+          nullable: true
+          minimum: -180
+          maximum: 180
+          description: Harus diisi bersamaan dengan latitude
+          example: 110.423582
+
+    Lowongan:
+      type: object
+      description: Data lowongan. `user_id` bernilai `null` untuk lowongan warisan UTS (hanya admin yang dapat mengubah/menghapus).
+      properties:
+        id:
+          type: integer
+          example: 9
+        kode_lowongan:
+          type: string
+          example: LOKER-007
+        posisi:
+          type: string
+          example: Laravel Developer
+        perusahaan:
+          type: string
+          example: PT Nusantara Digital
+        lokasi:
+          type: string
+          example: KOTA JAKARTA SELATAN
+        tipe:
+          type: string
+          example: Full-time
+        user_id:
+          type: integer
+          nullable: true
+          example: 3
+        deskripsi:
+          type: string
+          nullable: true
+        persyaratan:
+          type: string
+          nullable: true
+        alamat:
+          type: string
+          nullable: true
+        provinsi_id:
+          type: string
+          nullable: true
+          example: '31'
+        provinsi_nama:
+          type: string
+          nullable: true
+          example: DKI JAKARTA
+        kota_id:
+          type: string
+          nullable: true
+          example: '3171'
+        kota_nama:
+          type: string
+          nullable: true
+          example: KOTA JAKARTA SELATAN
+        latitude:
+          type: number
+          format: double
+          nullable: true
+          example: -6.2253
+        longitude:
+          type: number
+          format: double
+          nullable: true
+          example: 106.808
+        created_at:
+          type: string
+          example: '2026-12-18 00:00:00'
+        updated_at:
+          type: string
+          example: '2026-12-18 00:00:00'
+        pemilik_username:
+          type: string
+          nullable: true
+          example: perekrut
+        pemilik_nama:
+          type: string
+          nullable: true
+          example: Tim Rekrutmen Nusantara
+        jumlah_lamaran:
+          type: integer
+          example: 0
+        sudah_melamar:
+          type: boolean
+          description: Hanya ada pada respons detail lowongan
+          example: false
+
+    LowonganPublik:
+      type: object
+      description: Data lowongan untuk halaman publik HireHub (tanpa kolom kepemilikan).
+      properties:
+        id:
+          type: integer
+          example: 10
+        kode_lowongan:
+          type: string
+          example: LOKER-008
+        posisi:
+          type: string
+          example: Mobile Developer (Flutter)
+        perusahaan:
+          type: string
+          example: PT Solusi Teknologi Bersama
+        lokasi:
+          type: string
+          example: Bandung
+        tipe:
+          type: string
+          example: Hybrid
+        deskripsi:
+          type: string
+          nullable: true
+        persyaratan:
+          type: string
+          nullable: true
+        alamat:
+          type: string
+          nullable: true
+        provinsi_id:
+          type: string
+          nullable: true
+          example: '32'
+        provinsi_nama:
+          type: string
+          nullable: true
+          example: JAWA BARAT
+        kota_id:
+          type: string
+          nullable: true
+          example: '3273'
+        kota_nama:
+          type: string
+          nullable: true
+          example: KOTA BANDUNG
+        latitude:
+          type: number
+          format: double
+          nullable: true
+        longitude:
+          type: number
+          format: double
+          nullable: true
+        created_at:
+          type: string
+          example: '2026-12-18 00:00:00'
+        updated_at:
+          type: string
+          example: '2026-12-18 00:00:00'
+        jumlah_lamaran:
+          type: integer
+          example: 0
+
+    Lamaran:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 11
+        lowongan_id:
+          type: integer
+          example: 9
+        user_id:
+          type: integer
+          example: 5
+        cv:
+          type: string
+          description: Path relatif file CV di server
+          example: uploads/cv/cv_20261218_020000_abcdef123456.pdf
+        status:
+          type: string
+          enum: [Menunggu, Diproses, Diterima, Ditolak]
+          example: Menunggu
+        created_at:
+          type: string
+          example: '2026-12-18 02:00:00'
+        updated_at:
+          type: string
+          example: '2026-12-18 02:00:00'
+        kode_lowongan:
+          type: string
+          example: LOKER-007
+        posisi:
+          type: string
+          example: Laravel Developer
+        perusahaan:
+          type: string
+          example: PT Nusantara Digital
+        lokasi:
+          type: string
+          example: KOTA JAKARTA SELATAN
+        tipe:
+          type: string
+          example: Full-time
+        pemilik_lowongan_id:
+          type: integer
+          example: 3
+        username:
+          type: string
+          description: Username pelamar
+          example: pelamar
+        nama_pelamar:
+          type: string
+          example: Budi Pelamar
+        email_pelamar:
+          type: string
+          example: pelamar@hirehub.local
+
+    LogApi:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1145
+        waktu:
+          type: string
+          example: '2026-12-18 02:10:00'
+        method:
+          type: string
+          example: POST
+        path:
+          type: string
+          example: /uts-loker-laelarustiani-23670004/server/auth/login
+        status:
+          type: integer
+          example: 200
+        ip:
+          type: string
+          example: '::1'
+        username:
+          type: string
+          nullable: true
+          example: admin
+        pesan:
+          type: string
+          nullable: true
+          example: Login berhasil
+        durasi_ms:
+          type: integer
+          nullable: true
+          example: 42
+
+    LogEksternal:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 53
+        waktu:
+          type: string
+          example: '2026-12-18 02:10:00'
+        layanan:
+          type: string
+          enum: [emsifa, nominatim]
+          example: nominatim
+        endpoint:
+          type: string
+          example: search
+        status_http:
+          type: integer
+          nullable: true
+          example: 200
+        durasi_ms:
+          type: integer
+          nullable: true
+          example: 812
+        sukses:
+          type: boolean
+          example: true
+        pesan:
+          type: string
+          nullable: true
+          example: OK
+
+    Wilayah:
+      type: object
+      properties:
+        id:
+          type: string
+          example: '33'
+        nama:
+          type: string
+          example: JAWA TENGAH
+        induk:
+          type: string
+          description: Ada pada kabupaten/kecamatan/kelurahan (ID wilayah induk)
+          example: '33'
+
+    WilayahResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: sukses
+        pesan:
+          type: string
+          example: Daftar provinsi
+        sumber:
+          type: string
+          enum: [jaringan, cache, cache_lama, fallback]
+          description: |
+            Asal data — `jaringan` (baru dari API eksternal), `cache` (cache masih segar),
+            `cache_lama` (cache kedaluwarsa dipakai saat API gagal), `fallback` (data cadangan statis).
+          example: cache
+        peringatan:
+          type: string
+          description: Ada bila sumber `cache_lama` atau `fallback`
+          example: API wilayah sedang tidak dapat diakses. Menampilkan data cadangan terbatas.
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Wilayah'
+
+    GeocodeItem:
+      type: object
+      properties:
+        nama:
+          type: string
+          description: Nama tampilan/alamat lengkap dari Nominatim
+          example: Simpang Lima, Jalan Simpang Lima, Pekunden, Semarang Tengah, Kota Semarang, Jawa Tengah, 50134, Indonesia
+        lat:
+          type: number
+          format: double
+          example: -6.98932
+        lon:
+          type: number
+          format: double
+          example: 110.423582
+        tipe:
+          type: string
+          example: commercial
+        alamat:
+          type: object
+          additionalProperties:
+            type: string
+          description: Rincian alamat dari Nominatim (addressdetails)
+          example:
+            city: Semarang
+            state: Jawa Tengah
+            country: Indonesia
+
+    GeocodeCariResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: sukses
+        pesan:
+          type: string
+          example: Hasil pencarian lokasi
+        sumber:
+          type: string
+          enum: [jaringan, cache, cache_lama, fallback]
+        peringatan:
+          type: string
+          description: Ada bila layanan Nominatim gagal
+        data:
+          type: array
+          description: Kosong bila layanan gagal dan tidak ada cache
+          items:
+            $ref: '#/components/schemas/GeocodeItem'
+
+    GeocodeReverseResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: sukses
+        pesan:
+          type: string
+          example: Alamat dari koordinat
+        sumber:
+          type: string
+          enum: [jaringan, cache, cache_lama, fallback]
+        peringatan:
+          type: string
+          description: Ada bila layanan Nominatim gagal
+        data:
+          type: object
+          nullable: true
+          description: Bernilai null bila layanan gagal dan tidak ada cache
+          properties:
+            nama:
+              type: string
+              example: Simpang Lima, Jalan Simpang Lima, Pekunden, Semarang Tengah, Kota Semarang, Jawa Tengah, 50134, Indonesia
+            lat:
+              type: number
+              format: double
+              example: -6.98932
+            lon:
+              type: number
+              format: double
+              example: 110.423582
+            tipe:
+              type: string
+              example: commercial
+            alamat:
+              type: object
+              additionalProperties:
+                type: string

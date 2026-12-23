@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="HireHub — platform pencarian kerja yang menghubungkan pencari kerja dengan perusahaan terpercaya. Temukan karier impianmu bersama HireHub.">
+  <meta name="theme-color" content="#0b1c4d">
+  <title>HireHub — Temukan Karier Impianmu</title>
+  <link rel="icon" type="image/png" href="assets/hirehub-icon.png">
+  <link rel="apple-touch-icon" href="assets/hirehub-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Wadah utama aplikasi (Single Page Application).
+       Tampilan diisi oleh JavaScript: landing page publik, halaman
+       login/registrasi, atau shell dashboard sesuai role pengguna. -->
+  <div id="app">
+    <div class="boot-loading">
+      <img src="assets/hirehub-icon.png" alt="" width="52" height="52">
+      <p>Memuat HireHub&hellip;</p>
+    </div>
+  </div>
+
+  <!-- Notifikasi mengambang (toast) -->
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- Wadah dialog / konfirmasi -->
+  <div id="modal-root"></div>
+
+  <noscript>
+    <div style="padding:32px;font-family:sans-serif;text-align:center">
+      HireHub memerlukan JavaScript. Silakan aktifkan JavaScript di browser Anda.
+    </div>
+  </noscript>
+
+  <!-- Seluruh logika frontend berada dalam satu berkas: main.js -->
+  <script src="js/main.js"></script>
+</body>
+</html>

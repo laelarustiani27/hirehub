@@ -1,0 +1,19 @@
+{
+  "name": "hirehub-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pengujian end-to-end frontend HireHub dengan browser Chrome sungguhan (Playwright-core)",
+  "type": "module",
+  "scripts": {
+    "test:landing": "node e2e-landing.mjs",
+    "test:docs": "node docs-test.mjs",
+    "test:1": "node e2e-1.mjs",
+    "test:2": "node e2e-2.mjs",
+    "test:3": "node e2e-3.mjs",
+    "test:4": "node e2e-4.mjs",
+    "test": "node e2e-landing.mjs && node e2e-1.mjs && node e2e-2.mjs && node e2e-3.mjs && node e2e-4.mjs && node docs-test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

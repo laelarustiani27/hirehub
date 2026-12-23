@@ -1,0 +1,18 @@
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Proyek Akhir HireHub - rahasia & artefak lokal (jangan ikut di-commit)
+.env
+backup/
+server/uploads/
+server/storage/cache/*
+server/storage/logs/*
+
+# Artefak pengujian E2E (Playwright)
+tests/e2e/node_modules/
+tests/e2e/shots/
+tests/e2e/.tmp/
+tests/e2e/state.json
